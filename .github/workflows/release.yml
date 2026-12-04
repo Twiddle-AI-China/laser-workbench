@@ -1,0 +1,82 @@
+name: Desktop release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            artifact: windows-RELEASE
+          - os: macos-15
+            artifact: macos-applesilicon-release
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run test:desktop
+      - if: runner.os == 'Windows'
+        run: npm run release:windows
+      - if: runner.os == 'macOS'
+        run: npm run release:mac
+      - name: Install, verify and uninstall Windows release
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist -File -Filter '*windows-RELEASE*.exe' | Select-Object -First 1
+          if (!$setup) { throw "Missing Windows installer" }
+          $target = Join-Path $env:RUNNER_TEMP 'LaserWorkbenchInstallTest'
+          $installed = Start-Process -FilePath $setup.FullName -ArgumentList @('/S', "/D=$target") -WindowStyle Hidden -PassThru -Wait
+          if ($installed.ExitCode -ne 0) { throw "Windows installation failed" }
+          node test/desktop.mjs (Join-Path $target 'LaserWorkbench.exe')
+          if ($LASTEXITCODE -ne 0) { throw "Installed app failed tests" }
+          $remove = Get-ChildItem -LiteralPath $target -File -Filter 'Uninstall*.exe' | Select-Object -First 1
+          if (!$remove) { throw "Missing Windows uninstaller" }
+          $removed = Start-Process -FilePath $remove.FullName -ArgumentList '/S' -WindowStyle Hidden -PassThru -Wait
+          if ($removed.ExitCode -ne 0 -or (Test-Path -LiteralPath (Join-Path $target 'LaserWorkbench.exe'))) {
+            throw "Windows uninstallation failed"
+          }
+      - name: Mount and verify Apple Silicon release
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          mount_dir="$RUNNER_TEMP/LaserWorkbenchDMG"
+          mkdir -p "$mount_dir"
+          hdiutil attach dist/*macos-applesilicon-release.dmg -readonly -nobrowse -mountpoint "$mount_dir"
+          trap 'hdiutil detach "$mount_dir"' EXIT
+          ditto "$mount_dir/LaserWorkbench.app" "$RUNNER_TEMP/LaserWorkbench.app"
+          bundle="$RUNNER_TEMP/LaserWorkbench.app"
+          codesign --verify --deep --strict "$bundle"
+          executable="$bundle/Contents/MacOS/LaserWorkbench"
+          test "$(lipo -archs "$executable")" = arm64
+          node test/desktop.mjs "$executable"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            dist/*${{ matrix.artifact }}*.exe
+            dist/*${{ matrix.artifact }}*.dmg
+            dist/*${{ matrix.artifact }}*.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-${{ matrix.artifact }}
+          path: test-results/
+          if-no-files-found: ignore

@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>激光工作台</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="plot.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="product"><span class="reticle" aria-hidden="true"></span><h1>激光工作台</h1></div>
+    <div class="device-picker">
+      <label for="port">设备</label><select id="port"><option value="mock">模拟 GRBL</option></select>
+      <button id="scan" title="重新查找串口">刷新</button><button id="connect" class="accent">连接</button>
+    </div>
+    <span id="deviceStatus" class="indicator" role="status">未连接</span>
+    <button id="machineSettings">机器设置</button>
+  </header>
+  <main>
+    <aside class="motion" aria-label="运动与定位">
+      <div class="section-title"><h2>运动与定位</h2><span class="subtle">工件坐标 · mm</span></div>
+      <div class="readout">
+        <div><span>X</span><output id="droX">—</output></div>
+        <div><span>Y</span><output id="droY">—</output></div>
+      </div>
+      <output class="protection" id="protection">行程保护待建立</output>
+      <div class="segmented" role="group" aria-label="移动模式">
+        <button id="holdMode" aria-pressed="true">连续移动</button><button id="stepMode" aria-pressed="false">精确步进</button>
+      </div>
+      <div class="arrows" aria-label="方向控制">
+        <button data-direction="up" aria-label="向上移动">↑</button>
+        <button data-direction="left" aria-label="向左移动">←</button>
+        <span aria-hidden="true">XY</span><button data-direction="right" aria-label="向右移动">→</button>
+        <button data-direction="down" aria-label="向下移动">↓</button>
+      </div>
+      <p class="subtle" id="moveHint">按住方向键移动，松手停止。</p>
+      <div class="fields two">
+        <label>点动速度 (mm/min)<input id="feed" type="number" min="1" max="30000" value="900"></label>
+        <label>步长 (mm)<input id="step" type="number" min=".01" max="50" step=".01" value=".1"></label>
+      </div>
+      <div class="buttons">
+        <button id="home">回机器零点</button><button id="reference" title="在当前床面角建立手动行程基准">设行程基准</button>
+        <button id="zero">设工件零点</button><button id="origin">到工件零点</button><button id="unlock" hidden>解除报警</button>
+      </div>
+      <section class="focus-panel" aria-label="定位光">
+        <div class="section-title"><h2>定位光</h2><kbd>F</kbd></div>
+        <label class="check"><input id="focusEnable" type="checkbox">启用低功率定位</label>
+        <div class="fields two">
+          <label>功率 (%)<input id="focusPower" type="number" min=".1" max="1" step=".1" value=".3"></label>
+          <button id="focus">按住出光</button>
+        </div>
+        <p class="subtle">松手或窗口失焦时停止续发。</p>
+      </section>
+    </aside>
+    <section class="document" aria-label="DXF 加工">
+      <div class="document-bar">
+        <button id="open" class="accent">打开 DXF</button>
+        <input id="dxfFile" type="file" accept=".dxf" hidden>
+        <div class="document-name"><strong id="fileName">未打开图纸</strong><span id="fileDetails" class="subtle"></span></div>
+        <button id="fitPlot" title="将图纸完整显示在预览区">适合窗口</button>
+      </div>
+      <div class="plot-frame" id="dropZone">
+        <canvas id="plot" aria-label="加工轨迹、标志点及激光头位置"></canvas>
+        <div class="empty" id="empty">
+          <span class="reticle large" aria-hidden="true"></span>
+          <p>打开或拖入 DXF</p><small>按图层设置工艺，再预览加工轨迹</small>
+        </div>
+        <p id="planError" class="plot-error" role="status" hidden></p>
+      </div>
+      <div class="plot-meta"><output id="bounds">加工范围 · —</output><span id="aligned">未应用对位</span></div>
+      <div class="run-bar">
+        <button id="frame">关光走边框</button><button id="run" class="accent">开始加工</button>
+        <button id="pause">暂停</button><button id="stop" class="stop">停止 <kbd>Esc</kbd></button>
+      </div>
+    </section>
+    <aside class="setup" aria-label="加工准备">
+      <div class="tabs" role="tablist" aria-label="加工准备">
+        <button role="tab" id="layerTab" aria-controls="layerPane" aria-selected="true">图层工艺</button>
+        <button role="tab" id="alignTab" aria-controls="alignPane" aria-selected="false" tabindex="-1">四点对位</button>
+        <button role="tab" id="macroTab" aria-controls="macroPane" aria-selected="false" tabindex="-1">快捷宏</button>
+      </div>
+      <section id="layerPane" role="tabpanel" aria-labelledby="layerTab">
+        <div class="section-title"><h2>加工顺序</h2><div class="buttons"><button id="upLayer" aria-label="将选中图层上移">↑</button><button id="downLayer" aria-label="将选中图层下移">↓</button></div></div>
+        <p id="noLayer" class="subtle">打开 DXF 后显示图层。</p>
+        <div id="layers" class="layers" aria-label="加工图层列表"></div>
+        <form id="layerForm" hidden>
+          <div class="section-title"><h2 id="layerName"></h2><label class="check"><input id="enabled" type="checkbox">加工此层</label></div>
+          <div class="fields two">
+            <label>加工模式<select id="layerMode"><option value="line">线条</option><option value="fill">填充</option><option value="both">填充后描边</option></select></label>
+            <label>遍数<input id="passes" type="number" min="1" max="20" step="1"></label>
+            <label>速度 (mm/min)<input id="speed" type="number" min="1" max="30000" step="1"></label>
+            <label>功率 (%)<input id="power" type="number" min="0" max="100" step=".1"></label>
+            <label id="intervalField">填充间距 (mm)<input id="interval" type="number" min=".025" max="20" step=".025"></label>
+          </div>
+          <div class="checks"><label class="check"><input id="air" type="checkbox">气辅</label><label class="check"><input id="constant" type="checkbox">恒定功率</label></div>
+          <p id="layerFeedback" class="feedback" role="status"></p>
+        </form>
+        <details class="placement">
+          <summary>图纸单位与放置</summary>
+          <div class="fields two">
+            <label>DXF 单位<select id="unit"><option value="auto">自动检测</option><option value="mm">毫米</option><option value="cm">厘米</option><option value="m">米</option><option value="inch">英寸</option></select></label>
+            <label>放置方式<select id="placement"><option value="origin">对齐原点角</option><option value="drawing">保留图纸坐标</option></select></label>
+            <label>X 偏移 (mm)<input id="offsetX" type="number" step=".1" value="5"></label><label>Y 偏移 (mm)<input id="offsetY" type="number" step=".1" value="5"></label>
+          </div>
+        </details>
+      </section>
+      <section id="alignPane" role="tabpanel" aria-labelledby="alignTab" hidden>
+        <div class="section-title"><h2>标志点</h2><output id="captureCount">0 / 4</output></div>
+        <p class="subtle">输入图纸坐标，移动到实物同名点后记录。</p>
+        <table><thead><tr><th>点</th><th>图纸 X</th><th>图纸 Y</th><th>实测或预测</th><th>采点</th></tr></thead><tbody id="marks"></tbody></table>
+        <div class="next" id="nextArea" hidden>
+          <label for="nextPoint">下一标志点</label><select id="nextPoint"></select><button id="goNext">关光前往</button>
+        </div>
+        <div class="fields two align-fields">
+          <label class="check"><input id="scale" type="checkbox">补偿等比缩放</label>
+          <label>最大残差 (mm)<input id="tolerance" type="number" min=".001" max="20" step=".001" value=".3"></label>
+        </div>
+        <output id="fitMetrics" class="metrics"></output>
+        <p id="markFeedback" class="feedback" role="status"></p>
+        <div class="buttons"><button id="align" class="accent">应用对位</button><button id="restore">恢复原轨迹</button><button id="clearMarks">清空实测</button></div>
+      </section>
+      <section id="macroPane" role="tabpanel" aria-labelledby="macroTab" hidden>
+        <div class="section-title"><h2>动作组合</h2><button id="newMacro">新建宏</button></div>
+        <div id="macroList"></div>
+        <p id="emptyMacro" class="subtle">保存常用动作，可一键执行或绑定功能键。</p>
+      </section>
+      <details class="events"><summary>运行记录</summary><ol id="log"></ol></details>
+    </aside>
+  </main>
+  <footer><span id="status" role="status">打开 DXF 或连接控制器</span><output id="runStatus">待机</output></footer>
+  <dialog id="profileDialog">
+    <div class="section-title"><h2>机器设置</h2><button data-dismiss="profileDialog">关闭</button></div>
+    <div class="buttons profile-tools"><button id="importProfile">导入 LightBurn</button><button id="exportProfile">导出 .lbdev</button><button id="readDimensions">读取固件尺寸</button></div>
+    <label id="importedProfiles" hidden>选择导入设备<select id="importChoice"></select></label>
+    <form id="profileForm">
+      <label>机器名称<input id="profileName" maxlength="80" required></label>
+      <div class="fields two">
+        <label>床面 X (mm)<input id="width" type="number" min="1" max="15000" step=".01" required></label>
+        <label>床面 Y (mm)<input id="height" type="number" min="1" max="15000" step=".01" required></label>
+        <label>原点角位<select id="profileOrigin"><option value="front-left">左下</option><option value="front-right">右下</option><option value="rear-left">左上</option><option value="rear-right">右上</option></select></label>
+        <label>波特率<input id="baud" type="number" min="2400" max="2000000" required></label>
+        <label>PWM 上限<input id="sMax" type="number" min="1" max="1000000" placeholder="读取 GRBL $30"></label>
+        <label>气辅指令<select id="airMode"><option value="M8">M8 气辅</option><option value="M7">M7 气辅</option><option value="none">无气辅控制</option></select></label>
+      </div>
+      <fieldset><legend>可加工范围 (mm)</legend>
+        <div class="fields two">
+          <label>X 向内偏距<input id="rangeX" type="number" min="0" step=".01" required></label><label>Y 向内偏距<input id="rangeY" type="number" min="0" step=".01" required></label>
+          <label>宽度<input id="rangeW" type="number" min=".01" step=".01" required></label><label>深度<input id="rangeH" type="number" min=".01" step=".01" required></label>
+        </div>
+      </fieldset>
+      <div class="checks"><label class="check"><input id="invertX" type="checkbox">X 点动反向</label><label class="check"><input id="invertY" type="checkbox">Y 点动反向</label></div>
+      <p id="profileError" class="feedback" role="status"></p>
+      <button type="submit" class="accent">保存机器设置</button>
+    </form>
+    <details class="motor">
+      <summary>GRBL 电机与回零方向</summary>
+      <p class="subtle" id="firmwareSummary"></p>
+      <div class="checks">
+        <label class="check"><input id="motorX" type="checkbox">X 电机反向</label><label class="check"><input id="motorY" type="checkbox">Y 电机反向</label>
+        <label class="check"><input id="homeX" type="checkbox">X 回零反向</label><label class="check"><input id="homeY" type="checkbox">Y 回零反向</label>
+      </div>
+      <p class="subtle">写入后需要重新检查回零方向并建立行程参考。</p>
+      <button id="writeMotor">写入控制器方向</button>
+    </details>
+  </dialog>
+  <dialog id="macroDialog">
+    <div class="section-title"><h2>编辑宏</h2><button data-dismiss="macroDialog">关闭</button></div>
+    <form id="macroForm">
+      <div class="fields two"><label>名称<input id="macroName" maxlength="45" required></label><label>快捷键<select id="macroKey"><option value="">无</option></select></label></div>
+      <div class="buttons"><select id="addAction" aria-label="选择宏动作"></select><button type="button" id="appendAction">添加动作</button></div>
+      <ol id="macroSteps"></ol>
+      <p id="macroError" class="feedback" role="status"></p>
+      <div class="buttons"><button class="accent" type="submit">保存宏</button><button id="deleteMacro" type="button" hidden>删除宏</button></div>
+    </form>
+  </dialog>
+</body>
+</html>
