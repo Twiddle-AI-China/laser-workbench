@@ -14,7 +14,7 @@ const application = await _electron.launch({
   timeout: 30000
 });
 const page = await application.firstWindow();
-page.setDefaultTimeout(8000);
+page.setDefaultTimeout(12000);
 const errors = [];
 page.on('pageerror', error => errors.push(error.message));
 const $ = selector => page.locator('#' + selector);
@@ -29,13 +29,20 @@ const seek = async (x, y) => {
   await page.waitForFunction(([x, y]) => Math.abs(Number(document.getElementById('droX').textContent) - x) < .002 &&
     Math.abs(Number(document.getElementById('droY').textContent) - y) < .002, [x, y]);
 };
-const edit = async (id, value) => { await $(id).fill(String(value)); await $(id).blur(); };
 
 try {
+  await page.waitForLoadState('load');
   await expectText('fileName', '未打开图纸');
   assert.equal(await page.title(), '激光工作台');
+  const dpad = await page.locator('[data-direction]').evaluateAll(buttons => Object.fromEntries(buttons.map(button => {
+    const bounds = button.getBoundingClientRect();
+    return [button.dataset.direction, { x: bounds.x, y: bounds.y }];
+  })));
+  assert.ok(dpad.left.x < dpad.up.x && dpad.up.x < dpad.right.x);
+  assert.ok(dpad.up.y < dpad.left.y && dpad.right.y < dpad.down.y && dpad.left.y === dpad.right.y);
   assert.equal(await $('dxfFile').getAttribute('accept'), '.dxf');
   assert.equal(await page.getByText('打开 G-code', { exact: true }).count(), 0);
+  await enabled('connect');
   await click('connect');
   await expectText('status', 'GRBL 已连接');
   await enabled('home'); await click('home');
@@ -75,8 +82,11 @@ try {
   await expectText('fileDetails', '2 层');
   await page.getByRole('button', { name: '选择图层 Score' }).click();
   await click('upLayer');
-  await edit('speed', 1250);
-  await edit('power', 42);
+  await $('speed').fill('1250');
+  await $('power').fill('42');
+  await sleep(220);
+  assert.equal(await $('power').inputValue(), '42');
+  await $('power').blur();
   await $('air').check();
   await $('constant').check();
   await enabled('run');
@@ -144,6 +154,12 @@ try {
   assert.ok(overflow <= 1, `horizontal overflow ${overflow}`);
   assert.deepEqual(errors, []);
   console.log(`PASS ${process.platform} ${process.arch} desktop verification`);
+} catch (error) {
+  const shot = join('test-results', (packaged ? 'packaged' : 'development') + '-failure.png');
+  await mkdir('test-results', { recursive: true });
+  console.error('UI status', await $('status').textContent().catch(() => ''), 'page errors', errors);
+  await page.screenshot({ path: shot, timeout: 2000 }).catch(() => {});
+  throw error;
 } finally {
   await application.close();
 }

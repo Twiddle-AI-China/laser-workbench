@@ -1,5 +1,14 @@
 'use strict';
 
+function visibleLayerColor(hex) {
+  if (!/^#[\da-f]{6}$/i.test(hex)) return '#83e0bd';
+  const rgb = [1, 3, 5].map(offset => parseInt(hex.slice(offset, offset + 2), 16));
+  const luminance = rgb.reduce((value, channel, i) => value + [.2126, .7152, .0722][i] *
+    ((channel / 255 + .055) / 1.055) ** 2.4, 0);
+  const lifted = luminance < .23 ? rgb.map(value => Math.round(value * .6 + 102)) : rgb;
+  return `rgb(${lifted.join(',')})`;
+}
+
 class WorkbenchPlot {
   constructor(canvas) {
     this.canvas = canvas;
@@ -91,7 +100,7 @@ class WorkbenchPlot {
       }
       ctx.strokeStyle = '#5a6f80';
       ctx.setLineDash([4, 5]); ctx.stroke(travel); ctx.setLineDash([]);
-      ctx.strokeStyle = /^#[\da-f]{6}$/i.test(layer.color) ? layer.color : '#83e0bd';
+      ctx.strokeStyle = visibleLayerColor(layer.color);
       ctx.stroke(path);
     }
     const marks = this.job?.marks;

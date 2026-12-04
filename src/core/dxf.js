@@ -4,7 +4,7 @@ const TAU = 2 * Math.PI;
 const units = new Map([[1, ['英寸', 25.4]], [2, ['英尺', 304.8]], [4, ['毫米', 1]], [5, ['厘米', 10]], [6, ['米', 1000]]]);
 const entities = new Set(['LINE', 'LWPOLYLINE', 'POLYLINE', 'CIRCLE', 'ARC', 'ELLIPSE', 'SPLINE', 'INSERT',
   'POINT', 'BLOCK', 'ENDBLK', 'VERTEX', 'SEQEND']);
-const palette = ['#107060', '#a95519', '#335db4', '#944b96', '#455b7b', '#846315'];
+const palette = ['#82e3bd', '#ffbb78', '#90c0ff', '#efa7e9', '#adc9e1', '#ead37c'];
 const point = p => [p?.x, p?.y];
 const close = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-7;
 

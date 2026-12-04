@@ -30,9 +30,12 @@ let nextPoint = null;
 let mode = 'hold';
 let token = 0;
 let active;
+let releasing = false;
+let initialized = false;
 let fileRevision = 0;
 let planRevision = 0;
 let updating = false;
+let invalidLayer = false;
 let importChoices = [];
 let macroIndex = -1;
 let macroSteps = [];
@@ -95,7 +98,7 @@ function syncState(updated) {
 function refresh() {
   const ready = state.ready && !active;
   const idleControls = ready && !!state.limits?.motion;
-  const canRun = idleControls && !!state.limits?.work && !!job?.plan && !job?.marks.stale && !updating;
+  const canRun = idleControls && !!state.limits?.work && !!job?.plan && !job?.marks.stale && !updating && !invalidLayer;
   disable('home', state.settings?.[22] !== 1 || state.busy || !state.connected || !/^(Idle|Alarm)$/.test(state.state));
   disable('reference', !ready);
   disable('zero', !ready);
@@ -110,9 +113,9 @@ function refresh() {
   disable('focus', (!ready && active?.kind !== 'focus') || !state.focusReady || !checked('focusEnable'));
   disable('focusEnable', !state.focusReady || !state.connected);
   $('focus').setAttribute('aria-pressed', String(active?.kind === 'focus'));
-  disable('connect', state.connecting);
+  disable('connect', !initialized || state.connecting);
   disable('port', state.connected || state.connecting);
-  disable('scan', state.connected || state.connecting);
+  disable('scan', !initialized || state.connected || state.connecting);
   disable('machineSettings', state.busy);
   disable('open', state.busy);
   disable('unit', state.busy || !job?.name);
@@ -135,7 +138,7 @@ function refresh() {
   document.querySelectorAll('[data-run-macro]').forEach(button => { button.disabled = !ready; });
 }
 
-function setJob(value, { redrawInputs = true, fit = false } = {}) {
+function setJob(value, { redrawInputs = true, redrawMarks = redrawInputs, fit = false } = {}) {
   job = value;
   text('fileName', job.name || '未打开图纸');
   $('fileName').title = job.name;
@@ -149,7 +152,7 @@ function setJob(value, { redrawInputs = true, fit = false } = {}) {
   text('aligned', job.marks.stale ? '对位已失效' : job.marks.applied ? '已应用四点对位' : '未应用对位');
   if (!job.options.some(layer => layer.id === layerId)) layerId = job.options[0]?.id ?? null;
   renderLayers(redrawInputs);
-  renderMarks(redrawInputs);
+  renderMarks(redrawMarks);
   plot.setJob(job);
   if (fit) plot.fit();
   refresh();
@@ -173,6 +176,7 @@ function renderLayers(fields) {
   }));
   const layer = job.options.find(item => item.id === layerId);
   if (!layer || !fields) return;
+  invalidLayer = false;
   text('layerName', layer.name);
   for (const id of ['enabled', 'air', 'constant']) $(id).checked = layer[id];
   for (const id of ['speed', 'power', 'passes', 'interval']) $(id).value = layer[id];
@@ -191,22 +195,32 @@ function updateLayers(layers) {
   refresh();
   planTimer = setTimeout(async () => {
     const position = { mode: $('placement').value, x: numeric('offsetX'), y: numeric('offsetY') };
+    const moved = ['mode', 'x', 'y'].some(key => job.placement[key] !== position[key]);
     const result = await act('plan', { layers, position }, '', 'layerFeedback');
     if (revision !== planRevision) return;
     updating = false;
-    if (result) setJob(result);
+    if (result) setJob(result, { redrawInputs: false, redrawMarks: moved });
     else refresh();
   }, 75);
 }
 
 $('layerForm').addEventListener('submit', event => event.preventDefault());
-$('layerForm').addEventListener('change', () => {
-  if (!$('layerForm').checkValidity()) { $('layerForm').reportValidity(); return; }
+$('layerForm').addEventListener('input', event => {
+  const input = event.target;
+  if (input.type === 'number' && (!input.checkValidity() || !Number.isFinite(input.valueAsNumber))) {
+    invalidLayer = true;
+    text('layerFeedback', '请输入有效的加工参数。');
+    refresh();
+    return;
+  }
+  const layerFields = { layerMode: 'mode', speed: 'speed', power: 'power', passes: 'passes',
+    interval: 'interval', enabled: 'enabled', air: 'air', constant: 'constant' };
+  const key = layerFields[input.id];
+  if (!key) return;
+  invalidLayer = false;
+  const value = input.type === 'number' ? input.valueAsNumber : input.type === 'checkbox' ? input.checked : input.value;
   $('intervalField').hidden = $('layerMode').value === 'line';
-  const options = job.options.map(layer => layer.id !== layerId ? layer : {
-    ...layer, mode: $('layerMode').value, enabled: checked('enabled'), air: checked('air'), constant: checked('constant'),
-    speed: numeric('speed'), power: numeric('power'), passes: numeric('passes'), interval: numeric('interval')
-  });
+  const options = job.options.map(layer => layer.id !== layerId ? layer : { ...layer, [key]: value });
   job.options = options;
   updateLayers(options);
 });
@@ -326,7 +340,8 @@ function releaseGesture() {
   if (!active) return;
   const released = active;
   active = null;
-  act('release', released.id);
+  releasing = true;
+  act('release', released.id).finally(() => { releasing = false; tryHold(); });
   refresh();
 }
 function releaseAll() { held.clear(); releaseGesture(); refresh(); }
@@ -340,7 +355,7 @@ function vector() {
 }
 
 async function tryHold() {
-  if (active || !state.ready || !state.limits?.motion || mode !== 'hold' || document.querySelector('dialog[open]')) return;
+  if (active || releasing || !state.ready || !state.limits?.motion || mode !== 'hold' || document.querySelector('dialog[open]')) return;
   const [dx, dy] = vector();
   if (!dx && !dy) return;
   const current = active = { id: ++token, kind: 'jog', dx, dy };
@@ -585,4 +600,6 @@ bridge.onNotice(notice => message(notice.text, notice.error));
   syncState(data.state);
   renderMacros();
   await listPorts();
+  initialized = true;
+  refresh();
 })().catch(error => message(error.message, true));
