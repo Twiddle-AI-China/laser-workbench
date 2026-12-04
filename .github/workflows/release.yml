@@ -1,9 +1,6 @@
 name: Desktop release
 
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -15,9 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2025
-            artifact: windows-RELEASE
-          - os: macos-15
+          - os: macos-26
             artifact: macos-applesilicon-release
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
