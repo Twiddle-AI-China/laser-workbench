@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { _electron } from 'playwright';
 import { twoLayers } from './drawings.js';
+import { assertTwiddleTheme, assertCompactFrame, assertWindowsTitleBar, assertMacTitleBar } from './twiddle-theme.js';
 
 const packaged = process.argv[2] ? resolve(process.argv[2]) : undefined;
 const data = await mkdtemp(join(tmpdir(), 'laser-workbench-test-'));
@@ -34,6 +35,9 @@ try {
   await page.waitForLoadState('load');
   await expectText('fileName', '未打开图纸');
   assert.equal(await page.title(), '激光工作台');
+  await assertTwiddleTheme(page, '#open');
+  await assertWindowsTitleBar(application, page, ['#port', '#connect', '#machineSettings'], 820);
+  await assertMacTitleBar(application, page);
   const dpad = await page.locator('[data-direction]').evaluateAll(buttons => Object.fromEntries(buttons.map(button => {
     const bounds = button.getBoundingClientRect();
     return [button.dataset.direction, { x: bounds.x, y: bounds.y }];
@@ -134,12 +138,63 @@ try {
   await application.evaluate(({ dialog }, file) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
   }, sample);
-  await click('machineSettings'); await click('importProfile');
+  await click('machineSettings');
+  if (process.platform === 'win32') {
+    await $('profileName').fill('Edit test');
+    await $('profileName').press('Control+a');
+    await page.keyboard.type('B');
+    assert.equal(await $('profileName').inputValue(), 'B');
+    await $('profileName').press('Control+z');
+    assert.equal(await $('profileName').inputValue(), 'Edit test');
+  }
+  await click('importProfile');
   await page.waitForFunction(() => document.querySelector('#profileName').value === '打样台');
   await $('invertX').check();
   await $('profileForm').getByRole('button', { name: '保存机器设置' }).click();
   await expectText('status', '已保存机器设置');
   assert.equal(await page.evaluate(async () => (await window.workbench.request('info')).value.profile.invertX), true);
+
+  const backup = join(data, '激光主板备份.lbset');
+  await writeFile(backup, JSON.stringify({
+    Name: 'GRBL', Settings: [['0x82', 620], ['0x83', 420], ['0x1e', 800], ['0x14', false],
+      ['0x15', true], ['0x16', true], ['0x170000', true], ['0x30001', true]].map(([ID, Value]) => ({ ID, Value }))
+  }));
+  await application.evaluate(({ dialog }, file) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+  }, backup);
+  const activeProfile = () => page.evaluate(async () => (await window.workbench.request('info')).value.profile);
+  const beforeBackup = await activeProfile();
+  const beforeImport = (await fixture({})).commands;
+  await click('machineSettings');
+  await $('profileOrigin').selectOption('rear-right');
+  await $('baud').fill('250000');
+  await $('airMode').selectOption('M7');
+  const motorBefore = await Promise.all(['motorX', 'motorY', 'homeX', 'homeY'].map(id => $(id).isChecked()));
+  await click('importProfile');
+  await expectText('backupSummary', '620 × 420 mm，PWM 上限 800，回零开启，硬限位开启，软限位关闭');
+  assert.deepEqual(await activeProfile(), beforeBackup);
+  assert.deepEqual(await Promise.all(['width', 'height', 'rangeW', 'rangeH', 'sMax'].map(id => $(id).inputValue())),
+    ['620', '420', '620', '420', '800']);
+  assert.deepEqual(await Promise.all(['profileOrigin', 'baud', 'airMode'].map(id => $(id).inputValue())),
+    ['rear-right', '250000', 'M7']);
+  assert.equal(await $('invertX').isChecked(), true);
+  assert.equal(await $('invertY').isChecked(), false);
+  assert.deepEqual(await Promise.all(['motorX', 'motorY', 'homeX', 'homeY'].map(id => $(id).isChecked())), motorBefore);
+  await $('rangeX').fill('12');
+  await $('rangeW').fill('240');
+  await click('importProfile');
+  await expectText('backupSummary', '仅预填工作台，不写入主板');
+  assert.equal(await $('rangeX').inputValue(), '12');
+  assert.equal(await $('rangeW').inputValue(), '240');
+  await mkdir('test-results', { recursive: true });
+  await page.screenshot({ path: join('test-results', 'firmware-import.png') });
+  await $('profileForm').getByRole('button', { name: '保存机器设置' }).click();
+  await expectText('status', '已保存机器设置');
+  assert.deepEqual(await activeProfile(), { ...beforeBackup, width: 620, height: 420, sMax: 800,
+    range: { x: 12, y: 0, width: 240, height: 420 }, origin: 'rear-right', baud: 250000, air: 'M7' });
+  assert.deepEqual((await fixture({})).commands, beforeImport);
+  console.log('PASS LightBurn GRBL backup preview and local-only save without overwriting custom ranges or firmware');
+
   await click('macroTab'); await click('newMacro'); await $('macroName').fill('关闭激光');
   await $('macroKey').selectOption('F2'); await click('appendAction');
   await $('macroForm').getByRole('button', { name: '保存宏' }).click();
@@ -147,11 +202,18 @@ try {
   await expectText('status', '已执行 关闭激光');
   console.log('PASS LightBurn import, machine settings, saved macro and macro execution');
   await click('layerTab');
+  assert.equal(await $('layerTab').getAttribute('aria-selected'), 'true');
   const screenshot = join('test-results', (packaged ? 'packaged' : 'development') + '.png');
   await mkdir('test-results', { recursive: true });
   await page.screenshot({ path: screenshot });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   assert.ok(overflow <= 1, `horizontal overflow ${overflow}`);
+
+  await assertCompactFrame(page, { width: 980, height: 635 }, ['#machineSettings', '#openOneLayout', '#plot', '#stop']);
+  await fixture({ pins: 'X' });
+  await expectText('protection', '限位或门禁已触发');
+  assert.equal(await $('protection').getAttribute('data-alert'), 'true');
+  assert.equal(await $('protection').evaluate(node => getComputedStyle(node).color), 'rgb(163, 25, 40)');
   assert.deepEqual(errors, []);
   console.log(`PASS ${process.platform} ${process.arch} desktop verification`);
 } catch (error) {

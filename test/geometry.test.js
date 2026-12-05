@@ -5,7 +5,7 @@ import { readDxf } from '../src/core/dxf.js';
 import { layerDefaults, makePlan, jobLines } from '../src/core/cam.js';
 import { applyFit, fitMarks, predictMarks } from '../src/core/alignment.js';
 import { bedFromHome, defaultProfile, guardedRanges, normalizeProfile } from '../src/core/profiles.js';
-import { lightBurnDevice, lightBurnProfiles } from '../src/core/lightburn.js';
+import { lightBurnDevice, lightBurnProfiles, readLightBurnSettings } from '../src/core/lightburn.js';
 import { dxf, polygon, twoLayers } from './drawings.js';
 
 const atOrigin = { mode: 'origin', x: 5, y: 5 };
@@ -120,6 +120,28 @@ test('LightBurn device and bundle round-trip supported GRBL profile fields', () 
   const bundle = zipSync({ 'device.lbdev': strToU8(lightBurnDevice(profile)), 'readme.txt': strToU8('sample') });
   assert.deepEqual(lightBurnProfiles(bundle, 'device.lbzip'), [profile]);
   assert.throws(() => lightBurnProfiles(strToU8('{"DeviceList":[{"Name":"Ruida"}]}'), 'device.lbdev'), /未找到/);
+});
+
+const lbset = (settings, name = 'GRBL') => strToU8('\uFEFF' + JSON.stringify({
+  Name: name, Settings: settings.map(([ID, Value]) => ({ ID, Value }))
+}));
+const travelSettings = [['0x82', 620.125], ['0x83', 420]];
+
+test('LightBurn .lbset reads travel, PWM and flags without treating split direction bits as profile fields', () => {
+  const settings = readLightBurnSettings(lbset([...travelSettings, ['0x1e', 800], ['0x14', false], ['0x15', true],
+    ['0x16', 1], ['0x20', 1], ['0x30000', true], ['0x170001', true]]));
+  assert.deepEqual(settings, { width: 620.125, height: 420, sMax: 800,
+    homing: true, softLimits: false, hardLimits: true, laserMode: true });
+  assert.equal(readLightBurnSettings(lbset(travelSettings)).sMax, null);
+});
+
+test('LightBurn .lbset rejects invalid or disagreeing travel and unrelated device formats', () => {
+  assert.throws(() => readLightBurnSettings(lbset([['0x82', 600]])), /缺少 X\/Y/);
+  assert.throws(() => readLightBurnSettings(lbset([['0x82', true], ['0x83', 400]])), /X 行程/);
+  assert.throws(() => readLightBurnSettings(lbset([...travelSettings, ['0X82', 600]])), /不一致/);
+  assert.throws(() => readLightBurnSettings(lbset([...travelSettings, ['0x1e', 0]])), /PWM 上限/);
+  assert.throws(() => readLightBurnSettings(lbset(travelSettings, 'Ruida')), /串口 GRBL/);
+  assert.throws(() => readLightBurnSettings(strToU8('{}{')), /无法读取/);
 });
 
 test('software work envelope is intersected with physical travel and origin corner', () => {

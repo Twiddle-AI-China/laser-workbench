@@ -1,24 +1,37 @@
 import { app, BrowserWindow, Menu, dialog, ipcMain } from 'electron';
 import { SerialPort } from 'serialport';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readDxf } from './core/dxf.js';
 import { makePlan, layerDefaults, placementOffset } from './core/cam.js';
 import { fitMarks, predictMarks } from './core/alignment.js';
 import { defaultProfile, normalizeProfile, numberIn } from './core/profiles.js';
-import { lightBurnDevice, lightBurnProfiles } from './core/lightburn.js';
+import { lightBurnDevice, lightBurnProfiles, readLightBurnSettings } from './core/lightburn.js';
 import { LaserController } from './core/controller.js';
 import { serialTransport } from './core/grbl-link.js';
 import { GrblSimulator } from './core/simulator.js';
+import { layoutView, makeOneDxf, paperLayer, readOneTemplate, validateSlots } from './core/a4-layout.js';
 
 const base = dirname(fileURLToPath(import.meta.url));
 const simulation = process.argv.includes('--simulate');
+const isMac = process.platform === 'darwin';
+const titlebarHeight = 69;
+const mainChrome = process.platform === 'win32' ? {
+  titleBarStyle: 'hidden',
+  titleBarOverlay: { color: '#245cff', symbolColor: '#ffffff', height: titlebarHeight }
+} : isMac ? {
+  titleBarStyle: 'hidden',
+  titleBarOverlay: { height: titlebarHeight },
+  trafficLightPosition: { x: 16, y: 28 }
+} : {};
 app.name = '激光工作台';
 app.setAppUserModelId?.('ai.twiddle.laserworkbench');
 
 let window;
+let layoutWindow;
+let oneTemplate;
 let controller;
 let simulator;
 let storagePath;
@@ -72,7 +85,8 @@ function markView() {
 
 function jobView(error = '') {
   return { name: source?.name || '', unit: drawing?.unitName || '',
-    assumedUnit: !!drawing?.assumedUnit, options, placement, plan, marks: markView(), error };
+    assumedUnit: !!drawing?.assumedUnit, oneLayout: !!source?.oneLayout,
+    options, placement, plan, marks: markView(), error };
 }
 
 function updatePlan() {
@@ -96,10 +110,19 @@ function loadDrawing(input, keepSettings = false) {
   isIdle();
   if (typeof input.name !== 'string' || !/\.dxf$/i.test(input.name)) throw new Error('加工图纸只支持 DXF。');
   const model = readDxf(input.text, input.unit);
-  source = { name: input.name, text: input.text };
+  if (input.oneLayout) {
+    if (model.markers.length !== 4) throw new Error('排版 DXF 缺少四个定位点。');
+    placement = { mode: 'drawing', x: 0, y: 0 };
+  } else if (source?.oneLayout) {
+    placement = { mode: 'origin', x: 5, y: 5 };
+  }
+  source = { name: input.name, text: input.text, oneLayout: !!input.oneLayout };
   drawing = model;
-  if (!keepSettings) options = model.layers.map(({ id, name, color, paths }) => ({ id, name, color, count: paths.length, ...layerDefaults }));
+  if (!keepSettings) options = model.layers.map(({ id, name, color, paths }) => ({
+    id, name, color, count: paths.length, ...layerDefaults, enabled: !input.oneLayout || name !== paperLayer
+  }));
   clearMarks();
+  if (input.oneLayout) marks.scale = false;
   designMarks();
   return updatePlan();
 }
@@ -128,6 +151,13 @@ function normalizeMacro(value) {
 
 const operations = {
   info: () => ({ state: controller.snapshot(), profile: stored.profile, macros: stored.macros, simulation, job: jobView() }),
+  openLayout: () => {
+    isIdle();
+    if (layoutWindow && !layoutWindow.isDestroyed()) {
+      layoutWindow.show();
+      layoutWindow.focus();
+    } else createLayoutWindow();
+  },
   ports: async () => [{ path: 'mock', label: '模拟 GRBL' }, ...(simulation ? [] : (await SerialPort.list()).map(p => ({
     path: p.path, label: p.friendlyName || p.path
   })))],
@@ -155,11 +185,15 @@ const operations = {
   },
   importProfile: async () => {
     const choice = await dialog.showOpenDialog(window, {
-      title: '导入 LightBurn 设备档案', properties: ['openFile'],
-      filters: [{ name: 'LightBurn 设备档案', extensions: ['lbdev', 'lbzip'] }]
+      title: '导入 LightBurn 文件', properties: ['openFile'],
+      filters: [{ name: 'LightBurn 档案与固件备份', extensions: ['lbdev', 'lbzip', 'lbset'] }]
     });
-    if (choice.canceled) return [];
-    return lightBurnProfiles(await readFile(choice.filePaths[0]), choice.filePaths[0]);
+    if (choice.canceled) return null;
+    const file = choice.filePaths[0];
+    if ((await stat(file)).size > 16 * 1024 * 1024) throw new Error('LightBurn 文件超过 16 MB。');
+    const bytes = await readFile(file);
+    if (/\.lbset$/i.test(file)) return { backup: { ...readLightBurnSettings(bytes), filename: basename(file) } };
+    return { profiles: lightBurnProfiles(bytes, file) };
   },
   exportProfile: async () => {
     const chosen = await dialog.showSaveDialog(window, {
@@ -180,9 +214,10 @@ const operations = {
   release: id => controller.stopManual(id),
   stop: () => { if (macroRun) macroRun.cancelled = true; controller.stop(); },
   pause: () => controller.pause(),
-  load: input => loadDrawing(input),
+  load: ({ name, text, unit }) => loadDrawing({ name, text, unit }),
   unit: unit => {
     if (!source) throw new Error('请先打开 DXF。');
+    if (source.oneLayout) throw new Error('ONE A4 排版使用毫米。');
     return loadDrawing({ ...source, unit }, true);
   },
   plan: ({ layers, position }) => {
@@ -266,10 +301,97 @@ ipcMain.handle('workbench', async (event, method, value) => {
   catch (error) { return { error: error.message }; }
 });
 
+async function readLayoutFile(file) {
+  if ((await stat(file)).size > 2_000_000) throw new Error('ONE A4 模板文件超过 2 MB。');
+  const html = await readFile(file, 'utf8');
+  return { template: readOneTemplate(html), html };
+}
+
+async function getLayoutTemplate() {
+  if (oneTemplate) return layoutView(oneTemplate);
+  const sample = simulation ? process.env.LASER_ONE_A4_TEST_TEMPLATE : null;
+  const cache = join(app.getPath('userData'), 'one-a4-template.data');
+  const paths = sample ? [sample] : [cache, join(app.getPath('downloads'), 'ONE-A4.html')];
+  for (const path of paths) {
+    let data;
+    try { data = await readLayoutFile(path); }
+    catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    if (path !== cache && !sample) await writeFile(cache, data.html, 'utf8');
+    oneTemplate = data.template;
+    return layoutView(oneTemplate);
+  }
+  return null;
+}
+
+const layoutOperations = {
+  template: getLayoutTemplate,
+  chooseTemplate: async () => {
+    const choice = await dialog.showOpenDialog(layoutWindow, {
+      title: '选择 ONE-A4.html 排版模板', properties: ['openFile'],
+      filters: [{ name: 'ONE A4 模板', extensions: ['html'] }]
+    });
+    if (choice.canceled) return null;
+    const { template, html } = await readLayoutFile(choice.filePaths[0]);
+    await writeFile(join(app.getPath('userData'), 'one-a4-template.data'), html, 'utf8');
+    oneTemplate = template;
+    return layoutView(oneTemplate);
+  },
+  validate: positions => validateSlots(positions, oneTemplate.slots),
+  dxf: positions => makeOneDxf(oneTemplate, positions),
+  send: positions => {
+    isIdle();
+    if (macroRun) throw new Error('等快捷宏执行完再发送排版。');
+    const text = makeOneDxf(oneTemplate, positions);
+    const job = loadDrawing({ name: 'ONE-A4.dxf', text, unit: 'mm', oneLayout: true });
+    send('job', job);
+    notice('排版已载入，A、B、C、D 定位点已就位。');
+    layoutWindow.hide();
+    window.show();
+    window.focus();
+  },
+  back: () => {
+    layoutWindow.hide();
+    window.show();
+    window.focus();
+  }
+};
+
+ipcMain.handle('one-layout', async (event, method, value) => {
+  if (!layoutWindow || event.sender !== layoutWindow.webContents || !Object.hasOwn(layoutOperations, method)) {
+    return { error: '操作无效。' };
+  }
+  if (['validate', 'dxf', 'send'].includes(method) && !oneTemplate) return { error: '请先打开 ONE A4 模板。' };
+  try { return { value: await layoutOperations[method](value) }; }
+  catch (error) { return { error: error.message }; }
+});
+
+function createLayoutWindow() {
+  layoutWindow = new BrowserWindow({
+    parent: window, modal: true, show: false, width: 1320, height: 880, minWidth: 820, minHeight: 620,
+    title: 'ONE A4 面板排版', backgroundColor: '#ebedef',
+    ...(isMac ? { titleBarStyle: 'hidden' } : mainChrome),
+    webPreferences: { preload: join(base, 'layout-preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false }
+  });
+  // A macOS sheet belongs to its parent window and uses “返回工作台” to close.
+  if (isMac) layoutWindow.setWindowButtonVisibility(false);
+  layoutWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  layoutWindow.webContents.on('will-navigate', event => event.preventDefault());
+  layoutWindow.once('ready-to-show', () => layoutWindow?.show());
+  layoutWindow.on('close', event => {
+    if (!closing && window && !window.isDestroyed()) {
+      event.preventDefault();
+      layoutOperations.back();
+    }
+  });
+  layoutWindow.on('closed', () => { layoutWindow = null; });
+  layoutWindow.loadFile(join(base, 'ui', 'layout', 'index.html'));
+}
+
 function createWindow() {
   window = new BrowserWindow({
     title: '激光工作台', width: 1420, height: 900, minWidth: 800, minHeight: 600,
-    backgroundColor: '#10161d',
+    backgroundColor: '#ebedef',
+    ...mainChrome,
     webPreferences: { preload: join(base, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false }
   });
   window.loadFile(join(base, 'ui', 'index.html'));
@@ -278,7 +400,10 @@ function createWindow() {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  window.on('closed', () => { window = null; });
+  window.on('closed', () => {
+    window = null;
+    layoutWindow?.destroy();
+  });
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -290,7 +415,7 @@ else {
     controller = new LaserController(stored.profile);
     controller.on('state', state => send('state', state));
     controller.on('notice', notice);
-    Menu.setApplicationMenu(Menu.buildFromTemplate([
+    Menu.setApplicationMenu(process.platform === 'win32' ? null : Menu.buildFromTemplate([
       ...(process.platform === 'darwin' ? [{ label: '激光工作台', submenu: [{ role: 'quit', label: '退出激光工作台' }] }] : []),
       { label: '编辑', submenu: [{ role: 'undo', label: '撤销' }, { role: 'cut', label: '剪切' },
         { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { role: 'selectAll', label: '全选' }] }

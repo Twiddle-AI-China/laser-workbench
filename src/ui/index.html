@@ -3,15 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
   <title>激光工作台</title>
+  <link rel="stylesheet" href="theme.css">
   <link rel="stylesheet" href="style.css">
+  <script defer src="theme.js"></script>
   <script defer src="plot.js"></script>
   <script defer src="app.js"></script>
 </head>
-<body>
-  <header class="bar">
-    <div class="product"><span class="reticle" aria-hidden="true"></span><h1>激光工作台</h1></div>
+<body class="workbench">
+  <header class="bar brand-header">
+    <div class="brand-lockup">
+      <img class="brand-logo" src="brand/twiddle-white.webp" width="130" height="62" alt="Twiddle AI">
+      <div class="brand-title"><span class="eyebrow" aria-hidden="true">TWIDDLE / FAB</span><h1>激光工作台</h1></div>
+    </div>
     <div class="device-picker">
       <label for="port">设备</label><select id="port"><option value="mock">模拟 GRBL</option></select>
       <button id="scan" title="重新查找串口" disabled>刷新</button><button id="connect" class="accent" disabled>连接</button>
@@ -21,10 +27,10 @@
   </header>
   <main>
     <aside class="motion" aria-label="运动与定位">
-      <div class="section-title"><h2>运动与定位</h2><span class="subtle">工件坐标 · mm</span></div>
+      <div class="section-title"><div class="with-index"><span class="index" aria-hidden="true">01</span><h2>运动与定位</h2></div><span class="subtle">工件坐标</span></div>
       <div class="readout">
-        <div><span>X</span><output id="droX">—</output></div>
-        <div><span>Y</span><output id="droY">—</output></div>
+        <div><span>X <small>mm</small></span><output id="droX">—</output></div>
+        <div><span>Y <small>mm</small></span><output id="droY">—</output></div>
       </div>
       <output class="protection" id="protection">行程保护待建立</output>
       <div class="segmented" role="group" aria-label="移动模式">
@@ -58,6 +64,7 @@
     <section class="document" aria-label="DXF 加工">
       <div class="document-bar">
         <button id="open" class="accent">打开 DXF</button>
+        <button id="openOneLayout" class="layout-shortcut">ONE A4 排版 <span aria-hidden="true">↗</span></button>
         <input id="dxfFile" type="file" accept=".dxf" hidden>
         <div class="document-name"><strong id="fileName">未打开图纸</strong><span id="fileDetails" class="subtle"></span></div>
         <button id="fitPlot" title="将图纸完整显示在预览区">适合窗口</button>
@@ -65,8 +72,11 @@
       <div class="plot-frame" id="dropZone">
         <canvas id="plot" aria-label="加工轨迹、标志点及激光头位置"></canvas>
         <div class="empty" id="empty">
-          <span class="reticle large" aria-hidden="true"></span>
-          <p>打开或拖入 DXF</p><small>按图层设置工艺，再预览加工轨迹</small>
+          <div class="empty-card">
+            <span class="reticle" aria-hidden="true"></span>
+            <span class="index" aria-hidden="true">02 / DXF</span>
+            <p>打开或拖入 DXF</p><small>按图层设置工艺，再预览加工轨迹</small>
+          </div>
         </div>
         <p id="planError" class="plot-error" role="status" hidden></p>
       </div>
@@ -77,6 +87,7 @@
       </div>
     </section>
     <aside class="setup" aria-label="加工准备">
+      <div class="setup-heading with-index"><span class="index" aria-hidden="true">03</span><h2>加工准备</h2></div>
       <div class="tabs" role="tablist" aria-label="加工准备">
         <button role="tab" id="layerTab" aria-controls="layerPane" aria-selected="true">图层工艺</button>
         <button role="tab" id="alignTab" aria-controls="alignPane" aria-selected="false" tabindex="-1">四点对位</button>
@@ -130,25 +141,26 @@
       <details class="events"><summary>运行记录</summary><ol id="log"></ol></details>
     </aside>
   </main>
-  <footer><span id="status" role="status">打开 DXF 或连接控制器</span><output id="runStatus">待机</output></footer>
+  <footer class="statusbar"><span id="status" role="status">打开 DXF 或连接控制器</span><output id="runStatus" class="status-meta">待机</output></footer>
   <dialog id="profileDialog">
     <div class="section-title"><h2>机器设置</h2><button data-dismiss="profileDialog">关闭</button></div>
-    <div class="buttons profile-tools"><button id="importProfile">导入 LightBurn</button><button id="exportProfile">导出 .lbdev</button><button id="readDimensions">读取固件尺寸</button></div>
+    <div class="buttons profile-tools"><button id="importProfile" title="导入 .lbdev、.lbzip 或只读 .lbset 固件备份">导入 LightBurn</button><button id="exportProfile">导出 .lbdev</button><button id="readDimensions">读取固件尺寸</button></div>
+    <p id="backupSummary" class="metrics" role="status"></p>
     <label id="importedProfiles" hidden>选择导入设备<select id="importChoice"></select></label>
     <form id="profileForm">
       <label>机器名称<input id="profileName" maxlength="80" required></label>
       <div class="fields two">
-        <label>床面 X (mm)<input id="width" type="number" min="1" max="15000" step=".01" required></label>
-        <label>床面 Y (mm)<input id="height" type="number" min="1" max="15000" step=".01" required></label>
+        <label>床面 X (mm)<input id="width" type="number" min="1" max="15000" step="any" required></label>
+        <label>床面 Y (mm)<input id="height" type="number" min="1" max="15000" step="any" required></label>
         <label>原点角位<select id="profileOrigin"><option value="front-left">左下</option><option value="front-right">右下</option><option value="rear-left">左上</option><option value="rear-right">右上</option></select></label>
         <label>波特率<input id="baud" type="number" min="2400" max="2000000" required></label>
-        <label>PWM 上限<input id="sMax" type="number" min="1" max="1000000" placeholder="读取 GRBL $30"></label>
+        <label>PWM 上限<input id="sMax" type="number" min="1" max="1000000" step="any" placeholder="读取 GRBL $30"></label>
         <label>气辅指令<select id="airMode"><option value="M8">M8 气辅</option><option value="M7">M7 气辅</option><option value="none">无气辅控制</option></select></label>
       </div>
       <fieldset><legend>可加工范围 (mm)</legend>
         <div class="fields two">
           <label>X 向内偏距<input id="rangeX" type="number" min="0" step=".01" required></label><label>Y 向内偏距<input id="rangeY" type="number" min="0" step=".01" required></label>
-          <label>宽度<input id="rangeW" type="number" min=".01" step=".01" required></label><label>深度<input id="rangeH" type="number" min=".01" step=".01" required></label>
+          <label>宽度<input id="rangeW" type="number" min=".01" step="any" required></label><label>深度<input id="rangeH" type="number" min=".01" step="any" required></label>
         </div>
       </fieldset>
       <div class="checks"><label class="check"><input id="invertX" type="checkbox">X 点动反向</label><label class="check"><input id="invertY" type="checkbox">Y 点动反向</label></div>

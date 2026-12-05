@@ -1,0 +1,183 @@
+@font-face {
+  font-family: 'Space Mono';
+  src: url('brand/SpaceMono-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  /* Twiddle web identity, scaled to a compact fabrication workspace. */
+  --brand: #245cff;
+  --brand-strong: #1849dc;
+  --brand-soft: #eaf0ff;
+  --paper: #fff;
+  --ink: #111214;
+  --muted: #50545a;
+  --surface: #f5f6f8;
+  --desk: #ebedef;
+  --line: #c7ccd4;
+  --control-line: #777e8b;
+  --ready: #16644b;
+  --ready-bg: #eaf6ef;
+  --danger: #a31928;
+  --danger-bg: #fff0f1;
+  --warning: #795013;
+  --warning-bg: #fff5de;
+  --plot-paper: #f4f6fb;
+  --plot-grid: #d9dfeb;
+  --plot-axis: #8997b0;
+  --plot-label: #556178;
+  --plot-limit: #68758d;
+  --plot-travel: #9faabe;
+  --plot-measured: #946017;
+  --sheet-empty: #f4f6fa;
+  --sheet-guide: #78859d;
+  --sheet-hole: #616d84;
+  --mono: 'Space Mono', 'Cascadia Mono', Menlo, Consolas, 'PingFang SC', 'Microsoft YaHei', monospace;
+  --sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  --hard-shadow: 3px 3px 0 var(--ink);
+  font: 14px/1.45 var(--sans);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--desk); color: var(--ink); }
+h1, h2, p, ol { margin: 0; }
+h1 { font-size: 23px; font-weight: 750; line-height: 1.12; letter-spacing: -.025em; }
+h2 { font-size: 15px; font-weight: 750; line-height: 1.3; }
+button, input, select { color: inherit; font: inherit; }
+button, input:not([type='checkbox'], [type='range'], [type='file']), select {
+  min-height: 36px;
+  border: 1px solid var(--control-line);
+  border-radius: 0;
+  background: var(--paper);
+}
+button, select { cursor: pointer; }
+button {
+  padding: 5px 10px;
+  white-space: nowrap;
+  font-weight: 600;
+  transition: background-color 120ms, border-color 120ms, color 120ms, box-shadow 120ms;
+}
+button:disabled, select:disabled, input:disabled { cursor: default; opacity: .5; }
+button:hover:not(:disabled), select:hover:not(:disabled) { background: var(--brand-soft); border-color: var(--brand-strong); }
+button:active:not(:disabled) { background: var(--desk); }
+:focus-visible { outline: 2px solid var(--brand-strong); outline-offset: 2px; }
+input[type='checkbox'], input[type='range'] { accent-color: var(--brand); }
+input[type='checkbox'] { width: 16px; height: 16px; margin: 0; }
+input[type='number'], output, kbd, .number {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+kbd { border: 1px solid currentColor; padding: 1px 4px; font-size: 10px; }
+
+.accent {
+  background: var(--brand);
+  border-color: var(--ink);
+  color: var(--paper);
+  box-shadow: var(--hard-shadow);
+  font-weight: 750;
+}
+.accent:hover:not(:disabled) { background: var(--brand-strong); border-color: var(--ink); }
+.accent:active:not(:disabled) { background: var(--brand-strong); box-shadow: 1px 1px 0 var(--ink); }
+.accent:disabled { background: var(--desk); color: var(--muted); border-color: var(--control-line); box-shadow: none; opacity: 1; }
+
+.brand-header {
+  --header-padding: 18px;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-height: 71px;
+  padding: 8px var(--header-padding);
+  background: var(--brand);
+  border-bottom: 2px solid var(--ink);
+  color: var(--paper);
+}
+[data-window-controls] .brand-header {
+  --titlebar-left: env(titlebar-area-x, 0px);
+  --titlebar-right: max(0px, calc(100% - var(--titlebar-left) - env(titlebar-area-width, 100%)));
+  min-height: max(71px, calc(env(titlebar-area-height, 0px) + 2px));
+  padding-inline-start: calc(var(--header-padding) + var(--titlebar-left));
+  padding-inline-end: calc(var(--header-padding) + var(--titlebar-right));
+  app-region: drag;
+  user-select: none;
+}
+[data-window-controls] .brand-header :is(button, select, input, a, .device-picker, .top-actions) {
+  app-region: no-drag;
+}
+.brand-lockup { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.brand-logo { display: block; flex: none; width: 119px; height: auto; }
+.brand-title { border-left: 1px solid #ffffff80; padding-left: 13px; min-width: 0; }
+.brand-title h1 { white-space: nowrap; }
+.eyebrow, .index {
+  font: 11px/1.4 var(--mono);
+  letter-spacing: .06em;
+}
+.eyebrow { display: block; margin-bottom: 3px; }
+.index { display: inline-block; color: var(--brand-strong); }
+.with-index { display: flex; align-items: baseline; gap: 8px; }
+.brand-header :focus-visible { outline-color: var(--paper); }
+.brand-header button {
+  background: transparent;
+  border-color: #ffffffa3;
+  color: var(--paper);
+}
+.brand-header button:hover:not(:disabled), .brand-header button:active:not(:disabled) {
+  background: var(--brand-strong);
+  border-color: var(--paper);
+}
+.brand-header .accent {
+  background: var(--paper);
+  color: var(--ink);
+  border-color: var(--ink);
+}
+.brand-header .accent:hover:not(:disabled), .brand-header .accent:active:not(:disabled) {
+  background: var(--brand-soft);
+  border-color: var(--ink);
+}
+.brand-header .accent:disabled {
+  color: var(--muted);
+  background: var(--desk);
+  border-color: var(--ink);
+}
+
+.statusbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-height: 33px;
+  padding: 5px 16px;
+  background: var(--paper);
+  border-top: 1px solid var(--ink);
+  color: var(--muted);
+  font-size: 12px;
+}
+.statusbar [role='status'] { overflow-wrap: anywhere; }
+.status-meta {
+  white-space: nowrap;
+  font: 11px/1.4 var(--mono);
+  border-left: 1px solid var(--line);
+  padding-left: 10px;
+}
+
+@media (max-width: 1040px) {
+  [data-window-controls] .brand-header { --header-padding: 12px; gap: 8px; }
+  [data-window-controls] .brand-lockup { gap: 8px; }
+  [data-window-controls] .brand-logo { width: 97px; }
+  [data-window-controls] .brand-title { padding-left: 9px; }
+  [data-window-controls] .brand-title h1 { font-size: 20px; }
+  [data-window-controls] .brand-header button { padding-inline: 8px; }
+  [data-window-controls] .brand-header .device-picker { gap: 5px; }
+  [data-window-controls] .brand-header .device-picker select { width: clamp(109px, 13vw, 135px); }
+}
+@media (max-width: 560px) {
+  .brand-header { --header-padding: 12px; }
+  .brand-logo { width: 94px; }
+  .brand-title { padding-left: 10px; }
+  .brand-title h1 { font-size: 20px; }
+}
+@media (prefers-reduced-motion: reduce) { button { transition: none; } }

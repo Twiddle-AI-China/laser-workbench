@@ -1,7 +1,37 @@
 import { unzipSync, strFromU8 } from 'fflate';
-import { defaultProfile, normalizeProfile, corner } from './profiles.js';
+import { defaultProfile, normalizeProfile, corner, numberIn } from './profiles.js';
 
 const deviceLimit = 512 * 1024;
+
+const backupFields = new Set([20, 21, 22, 30, 32, 130, 131]);
+
+export function readLightBurnSettings(file) {
+  if (file.length > deviceLimit) throw new Error('固件备份超过 512 KB。');
+  let json;
+  try { json = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(file)); }
+  catch { throw new Error('无法读取 LightBurn 的 .lbset 固件备份。'); }
+  if (typeof json?.Name !== 'string' || !/^grbl(?:$|[-_ ]|hal)/i.test(json.Name) ||
+      !Array.isArray(json.Settings)) throw new Error('请选择 LightBurn 的串口 GRBL 固件备份。');
+
+  const fields = new Map();
+  for (const row of json.Settings) {
+    if (typeof row?.ID !== 'string' || !/^0x[0-9a-f]+$/i.test(row.ID)) continue;
+    const id = Number.parseInt(row.ID, 16);
+    if (!backupFields.has(id)) continue;
+    const value = id === 130 || id === 131 || id === 30 ? row.Value
+      : row.Value === true || row.Value === 1 ? true : row.Value === false || row.Value === 0 ? false : null;
+    if (fields.has(id) && fields.get(id) !== value) throw new Error(`固件备份中的 $${id} 参数不一致。`);
+    fields.set(id, value);
+  }
+  if (!fields.has(130) || !fields.has(131)) throw new Error('固件备份缺少 X/Y 行程（$130、$131）。');
+  return {
+    width: numberIn(fields.get(130), 1, 15000, '备份 X 行程'),
+    height: numberIn(fields.get(131), 1, 15000, '备份 Y 行程'),
+    sMax: fields.has(30) ? numberIn(fields.get(30), 1, 1000000, '备份 PWM 上限') : null,
+    homing: fields.get(22) ?? null, softLimits: fields.get(20) ?? null,
+    hardLimits: fields.get(21) ?? null, laserMode: fields.get(32) ?? null
+  };
+}
 
 export function lightBurnProfiles(file, filename) {
   if (file.length > 16 * 1024 * 1024) throw new Error('设备档案超过 16 MB。');

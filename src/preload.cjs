@@ -9,5 +9,6 @@ function subscribe(channel, callback) {
 contextBridge.exposeInMainWorld('workbench', {
   request: (method, value) => ipcRenderer.invoke('workbench', method, value),
   onState: callback => subscribe('state', callback),
+  onJob: callback => subscribe('job', callback),
   onNotice: callback => subscribe('notice', callback)
 });

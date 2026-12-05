@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>ONE 面板排版</title>
+<link rel="stylesheet" href="../theme.css">
+<link rel="stylesheet" href="layout.css">
+<script defer src="../theme.js"></script>
+<script defer src="layout.js"></script>
+</head>
+<body class="one-layout">
+<header class="topbar brand-header">
+  <div class="brand-lockup">
+    <img class="brand-logo" src="../brand/twiddle-white.webp" width="130" height="62" alt="Twiddle AI">
+    <div class="brand-title"><span class="eyebrow" aria-hidden="true">TWIDDLE / ONE</span><h1>ONE A4 排版</h1></div>
+  </div>
+  <div class="top-actions">
+    <button id="back" type="button" class="button">返回工作台</button>
+    <button id="export" type="button" class="button" disabled>导出 PDF</button>
+    <button id="send-layout" type="button" class="button accent" disabled><span id="send-label">送入激光工作台</span> <span class="action-arrow" aria-hidden="true">↗</span></button>
+  </div>
+</header>
+
+<section id="template-loader" class="template-loader">
+  <h2>ONE A4 模板</h2>
+  <p id="template-error" class="muted">正在读取本机面板模板…</p>
+  <button id="choose-template" type="button" class="button" hidden>选择 ONE-A4.html</button>
+</section>
+<main id="layout-workspace" class="workspace" hidden>
+  <aside class="rail" aria-labelledby="slots-title">
+    <div class="heading"><div class="with-index"><span class="index" aria-hidden="true">01</span><h2 id="slots-title">面板槽位</h2></div><span class="badge" id="count">0 / 6</span></div>
+    <button class="button add" type="button" id="import"><span class="plus" aria-hidden="true">+</span>导入图片</button>
+    <p class="muted small">支持多选，也可以把图片拖到纸面。</p>
+    <div class="slot-list" id="slot-list" aria-label="六个面板槽位"></div>
+    <section class="placement">
+      <h2>面板位置</h2>
+      <p class="muted small">以纸面左上角为起点，移动时保留面板尺寸。</p>
+      <div class="field-pair">
+        <label class="setting">纸面 X (mm)<input id="panel-x" type="number" min="1" step="any"></label>
+        <label class="setting">纸面 Y (mm)<input id="panel-y" type="number" min="1" step="any"></label>
+      </div>
+      <div class="editor-actions">
+        <button class="button" id="center-panels" type="button">居中排列</button>
+        <button class="button" id="reset-panels" type="button">恢复原位置</button>
+      </div>
+    </section>
+    <div class="template small">
+      <div class="template-size number" id="template-size"></div>
+      <p id="template-name"></p>
+    </div>
+  </aside>
+
+  <section class="preview" id="preview" aria-label="排版预览">
+    <div class="preview-head">
+      <div class="preview-label"><div class="with-index"><span class="index" aria-hidden="true">02</span><h2>A4 预览</h2></div><span class="number muted small">210 × 297 mm</span></div>
+      <div class="tools">
+        <select id="drag-mode" aria-label="拖动对象">
+          <option value="art">拖动图片</option>
+          <option value="panel">拖动面板</option>
+        </select>
+        <label class="preview-toggle muted small"><input type="checkbox" id="show-guides" checked>显示线框</label>
+        <button class="button" id="zoom-out" type="button" aria-label="缩小预览">−</button>
+        <button class="button number" id="zoom-fit" type="button" aria-label="适应画布">100%</button>
+        <button class="button" id="zoom-in" type="button" aria-label="放大预览">+</button>
+      </div>
+    </div>
+    <div class="stage" id="stage">
+      <div class="sheet-wrap"><canvas id="sheet" tabindex="0" aria-label="A4 六槽预览，可切换拖动图片或整个面板。"></canvas></div>
+    </div>
+  </section>
+
+  <aside class="inspector" aria-label="图片与导出设置">
+    <section class="control-block" aria-labelledby="edit-title">
+      <div class="heading"><div class="with-index"><span class="index" aria-hidden="true">03</span><h2 id="edit-title">图片调整</h2></div><span class="badge" id="selected">槽位 01</span></div>
+      <div class="empty" id="empty">
+        <p class="muted small">选图后可以拖动、缩放和拉伸。</p>
+        <button class="button" id="choose-slot" type="button">为此槽位选图</button>
+      </div>
+      <div class="control-block" id="editor" hidden>
+        <p class="file-name small" id="file-name"></p>
+        <div class="button-pair">
+          <button class="button" id="fit-cover" type="button">铺满槽位</button>
+          <button class="button" id="fit-contain" type="button">完整显示</button>
+        </div>
+        <label class="check"><input id="lock" type="checkbox" checked>锁定宽高比例</label>
+        <div class="fields">
+          <div class="range-control">
+            <label for="sx-range">水平比例 %</label>
+            <input id="sx-range" type="range" min="25" max="400" value="100" step="1">
+            <input id="sx-value" type="number" min="25" max="400" value="100" step="1" aria-label="水平比例百分比">
+          </div>
+          <div class="range-control">
+            <label for="sy-range">垂直比例 %</label>
+            <input id="sy-range" type="range" min="25" max="400" value="100" step="1">
+            <input id="sy-value" type="number" min="25" max="400" value="100" step="1" aria-label="垂直比例百分比">
+          </div>
+          <div class="field-pair">
+            <label class="setting">横移 mm<input id="x-value" type="number" min="-200" max="200" value="0" step="0.1"></label>
+            <label class="setting">纵移 mm<input id="y-value" type="number" min="-200" max="200" value="0" step="0.1"></label>
+          </div>
+          <div class="range-control">
+            <label for="rotation-range">旋转 °</label>
+            <input id="rotation-range" type="range" min="-180" max="180" value="0" step="1">
+            <input id="rotation-value" type="number" min="-180" max="180" value="0" step="1" aria-label="旋转角度">
+          </div>
+        </div>
+        <div class="editor-actions">
+          <button class="button" id="replace" type="button">更换图片</button>
+          <button class="button" id="duplicate" type="button">复制到空槽</button>
+          <button class="button warn" id="remove" type="button">移除此图</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="control-block divide" aria-labelledby="export-title">
+      <h2 id="export-title">导出设置</h2>
+      <div class="field-pair">
+        <label class="setting">格式<select id="format"><option>PDF</option><option>PNG</option><option>JPEG</option><option>DXF</option></select></label>
+        <label class="setting">分辨率<select id="dpi"><option value="150">150 DPI</option><option value="300" selected>300 DPI</option><option value="600">600 DPI</option></select></label>
+      </div>
+      <div id="export-guides-options" hidden>
+        <label class="check"><input id="export-outline" type="checkbox" checked>包含裁切线</label>
+        <label class="check"><input id="export-holes" type="checkbox" checked>包含孔位线</label>
+      </div>
+      <p class="muted small" id="bleed-note"></p>
+      <p class="muted small" id="dxf-note" hidden>DXF 保留原面板孔位与轮廓。A、B、C、D 与打印十字中心一致，用于四点对位。</p>
+      <p class="muted small" id="print-note">打印时选择实际大小（100%）。四个带字母的十字会自动出现在纸上。</p>
+    </section>
+  </aside>
+</main>
+
+<footer class="statusbar"><span id="status" role="status" aria-live="polite">导入图片后会按顺序填入空槽位。</span><span class="status-meta" aria-hidden="true">ONE / A4</span></footer>
+<input id="multi-file" type="file" accept="image/*" multiple hidden>
+<input id="single-file" type="file" accept="image/*" hidden>
+</body>
+</html>

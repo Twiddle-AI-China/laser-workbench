@@ -1,18 +1,21 @@
 {
   "name": "laser-workbench",
-  "version": "0.1.0",
+  "version": "0.1.4",
   "description": "Open-source GRBL laser workbench with DXF layers and four-point registration",
   "author": "Twiddle AI contributors",
   "repository": "https://github.com/Twiddle-AI-China/laser-workbench.git",
   "license": "MIT",
   "type": "module",
   "main": "src/main.js",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "electron .",
     "simulate": "electron . --simulate",
     "test": "node --test test/*.test.js",
     "test:desktop": "node test/desktop.mjs",
+    "test:a4": "node test/a4-desktop.mjs",
     "release:windows": "electron-builder --win nsis --x64 --publish never",
     "release:mac": "electron-builder --mac dmg zip --arm64 --publish never"
   },
@@ -30,14 +33,31 @@
     "appId": "ai.twiddle.laserworkbench",
     "productName": "LaserWorkbench",
     "npmRebuild": false,
-    "asarUnpack": ["**/*.node"],
-    "files": ["src/**/*", "package.json", "LICENSE"],
-    "win": { "artifactName": "LaserWorkbench-${version}-windows-RELEASE-${arch}.${ext}" },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "installerLanguages": ["zh_CN"], "license": "LICENSE" },
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "files": [
+      "src/**/*",
+      "package.json",
+      "LICENSE"
+    ],
+    "win": {
+      "artifactName": "LaserWorkbench-${version}-windows-RELEASE-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerLanguages": [
+        "zh_CN"
+      ],
+      "license": "LICENSE"
+    },
     "mac": {
       "category": "public.app-category.graphics-design",
       "minimumSystemVersion": "12.0",
-      "extendInfo": { "CFBundleDisplayName": "激光工作台" },
+      "extendInfo": {
+        "CFBundleDisplayName": "激光工作台"
+      },
       "identity": "-",
       "hardenedRuntime": false,
       "notarize": false,

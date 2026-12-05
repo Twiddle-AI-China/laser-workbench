@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      mac_only:
+        description: Build only the Apple Silicon release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,11 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-2025
-            artifact: windows-RELEASE
-          - os: macos-15
-            artifact: macos-applesilicon-release
+        include: ${{ fromJSON(inputs.mac_only && '[{"os":"macos-15","artifact":"macos-applesilicon-release"}]' || '[{"os":"windows-2025","artifact":"windows-RELEASE"},{"os":"macos-15","artifact":"macos-applesilicon-release"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -30,6 +31,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm test
       - run: npm run test:desktop
+      - run: npm run test:a4
       - if: runner.os == 'Windows'
         run: npm run release:windows
       - if: runner.os == 'macOS'
@@ -45,6 +47,8 @@ jobs:
           if ($installed.ExitCode -ne 0) { throw "Windows installation failed" }
           node test/desktop.mjs (Join-Path $target 'LaserWorkbench.exe')
           if ($LASTEXITCODE -ne 0) { throw "Installed app failed tests" }
+          node test/a4-desktop.mjs (Join-Path $target 'LaserWorkbench.exe')
+          if ($LASTEXITCODE -ne 0) { throw "Installed app failed A4 tests" }
           $remove = Get-ChildItem -LiteralPath $target -File -Filter 'Uninstall*.exe' | Select-Object -First 1
           if (!$remove) { throw "Missing Windows uninstaller" }
           $removed = Start-Process -FilePath $remove.FullName -ArgumentList '/S' -WindowStyle Hidden -PassThru -Wait
@@ -66,6 +70,7 @@ jobs:
           executable="$bundle/Contents/MacOS/LaserWorkbench"
           test "$(lipo -archs "$executable")" = arm64
           node test/desktop.mjs "$executable"
+          node test/a4-desktop.mjs "$executable"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}

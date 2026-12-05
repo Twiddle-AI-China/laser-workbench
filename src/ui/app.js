@@ -74,14 +74,18 @@ async function act(name, data, success, errorField) {
 function syncState(updated) {
   const changed = state.frame !== updated.frame;
   state = updated;
+  const phase = state.state?.split(':')[0];
+  const interlock = /[XYZDHR]/.test(state.pins || '');
   $('deviceStatus').dataset.live = String(state.connected);
-  text('deviceStatus', state.connecting ? '正在连接' : state.connected ? states[state.state?.split(':')[0]] || '已连接' : '未连接');
+  $('deviceStatus').dataset.alert = String(state.connected && (phase === 'Alarm' || phase === 'Door'));
+  text('deviceStatus', state.connecting ? '正在连接' : state.connected ? states[phase] || '已连接' : '未连接');
   text('connect', state.connected ? '断开' : '连接');
-  text('runStatus', state.recovering ? '等待复位' : state.paused ? '已暂停' : states[state.state?.split(':')[0]] || '待机');
+  text('runStatus', state.recovering ? '等待复位' : state.paused ? '已暂停' : states[phase] || '待机');
   text('droX', fmt(state.work?.[0], 3));
   text('droY', fmt(state.work?.[1], 3));
   $('protection').dataset.active = String(!!state.limits?.motion);
-  text('protection', /[XYZDHR]/.test(state.pins || '') ? '限位或门禁已触发' :
+  $('protection').dataset.alert = String(interlock);
+  text('protection', interlock ? '限位或门禁已触发' :
     state.limits?.motion ? '软件行程保护已启用' : '行程保护待建立');
   if (changed && job?.marks.frame && job.marks.frame !== state.frame) {
     job.marks.stale = !!job.marks.applied;
@@ -118,7 +122,8 @@ function refresh() {
   disable('scan', !initialized || state.connected || state.connecting);
   disable('machineSettings', state.busy);
   disable('open', state.busy);
-  disable('unit', state.busy || !job?.name);
+  disable('openOneLayout', state.busy || !initialized || updating);
+  disable('unit', state.busy || !job?.name || job?.oneLayout);
   disable('writeMotor', !state.ready || !Number.isInteger(state.settings?.[3]) || !Number.isInteger(state.settings?.[23]));
   disable('readDimensions', !(state.settings?.[130] > 0 && state.settings?.[131] > 0));
   const index = job?.options.findIndex(layer => layer.id === layerId) ?? -1;
@@ -139,6 +144,8 @@ function refresh() {
 }
 
 function setJob(value, { redrawInputs = true, redrawMarks = redrawInputs, fit = false } = {}) {
+  if (value.oneLayout) $('unit').value = 'mm';
+  else if (job?.oneLayout) $('unit').value = 'auto';
   job = value;
   text('fileName', job.name || '未打开图纸');
   $('fileName').title = job.name;
@@ -258,13 +265,14 @@ async function openDrawing(file) {
   clearTimeout(planTimer);
   planRevision++;
   updating = false;
-  const result = await act('load', { name: file.name, text: content, unit: $('unit').value });
+  const result = await act('load', { name: file.name, text: content, unit: job?.oneLayout ? 'auto' : $('unit').value });
   if (revision !== fileRevision || !result) return;
   setJob(result, { fit: true });
   selectTab('layerTab');
   message(`已打开 ${file.name}。`);
 }
 $('open').onclick = () => $('dxfFile').click();
+$('openOneLayout').onclick = () => { releaseAll(); act('openLayout'); };
 $('dxfFile').onchange = () => { openDrawing($('dxfFile').files[0]); $('dxfFile').value = ''; };
 for (const name of ['dragover', 'dragleave', 'drop']) {
   $('dropZone').addEventListener(name, event => {
@@ -489,17 +497,42 @@ function motorFields() {
   }
   text('firmwareSummary', state.connected ? `固件行程 ${settings[130] ?? '—'} × ${settings[131] ?? '—'} mm　PWM ${settings[30] ?? '—'}　软限位 ${settings[20] ? '开' : '关'}　硬限位 ${settings[21] ? '开' : '关'}` : '连接控制器后读取固件参数。');
 }
+function previewFirmwareBackup(backup) {
+  const fullBed = numeric('rangeX') === 0 && numeric('rangeY') === 0 &&
+    numeric('rangeW') === numeric('width') && numeric('rangeH') === numeric('height');
+  $('width').value = backup.width;
+  $('height').value = backup.height;
+  if (backup.sMax !== null) $('sMax').value = backup.sMax;
+  if (fullBed) {
+    $('rangeW').value = backup.width;
+    $('rangeH').value = backup.height;
+  }
+  const flags = [['回零', backup.homing], ['硬限位', backup.hardLimits], ['软限位', backup.softLimits], ['激光模式', backup.laserMode]]
+    .filter(([, value]) => value !== null)
+    .map(([label, value]) => label + (value ? '开启' : '关闭'));
+  const facts = [`${backup.width} × ${backup.height} mm`,
+    ...(backup.sMax === null ? [] : [`PWM 上限 ${backup.sMax}`]), ...flags];
+  text('backupSummary', `已读取 ${backup.filename}（${facts.join('，')}）。仅预填工作台，不写入主板。请复核原点和可加工范围后保存。`);
+}
 $('machineSettings').onclick = () => {
   releaseAll();
   fillProfile(profile);
   motorFields();
   text('profileError', '');
+  text('backupSummary', '');
   $('importedProfiles').hidden = true;
   $('profileDialog').showModal();
 };
 $('importProfile').onclick = async () => {
-  const results = await act('importProfile', undefined, '', 'profileError');
-  if (!results?.length) return;
+  const result = await act('importProfile', undefined, '', 'profileError');
+  if (!result) return;
+  text('backupSummary', '');
+  if (result.backup) {
+    $('importedProfiles').hidden = true;
+    previewFirmwareBackup(result.backup);
+    return;
+  }
+  const results = result.profiles;
   importChoices = results;
   $('importChoice').replaceChildren(...results.map((item, i) => new Option(item.name, i)));
   $('importedProfiles').hidden = results.length < 2;
@@ -590,6 +623,18 @@ document.querySelectorAll('[data-dismiss]').forEach(button => {
 });
 
 bridge.onState(syncState);
+bridge.onJob(value => {
+  fileRevision++;
+  planRevision++;
+  clearTimeout(planTimer);
+  updating = false;
+  layerId = null;
+  nextPoint = null;
+  $('scale').checked = value.marks.scale;
+  $('tolerance').value = value.marks.tolerance;
+  setJob(value, { fit: true });
+  selectTab('alignTab');
+});
 bridge.onNotice(notice => message(notice.text, notice.error));
 (async () => {
   const data = await act('info');
